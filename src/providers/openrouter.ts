@@ -100,8 +100,9 @@ export const openrouter: ProviderApi = {
     const openCalls: { call: ToolCall; json: string }[] = [];
     let finishReason: string | undefined;
 
-    for await (const { error, usage, choices } of events) {
+    for await (const { error, usage, choices, provider } of events) {
       if (error) throw new Error(`${error.code}: ${error.message}`);
+      if (provider) reply.upstream = provider;
       if (usage) {
         const { prompt_tokens, completion_tokens: output, prompt_tokens_details: cached = {} } = usage;
         const cacheRead = cached.cached_tokens ?? 0;

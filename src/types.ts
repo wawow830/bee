@@ -11,6 +11,7 @@ export type SessionHeader = { cwd: string; prompt: string; tools: ToolSchema[]; 
 export type UserMessage = { content: (TextBlock | ImageBlock)[]; timestamp: number };
 export type AssistantReply = {
   provider: string;
+  upstream?: string;
   model: string;
   content: (TextBlock | ThinkingBlock | ToolCall)[];
   usage: Usage;
