@@ -13,10 +13,10 @@ with the path to `bee.ts` as the executable.
 Providers go in `~/.bee/agent/models.json`: `anthropic`, `openai-codex` and `openrouter`.
 
 ```json
-{ "providers": { "anthropic": { "apiKey": "..." }, "openrouter": { "apiKey": "...", "baseUrl": "https://..." } } }
+{ "providers": { "anthropic": { "apiKey": "..." }, "openrouter": { "apiKey": "...", "routing": { "sort": "throughput" } } } }
 ```
 
-`baseUrl` is optional: without it, `https://api.anthropic.com`, `https://chatgpt.com/backend-api/codex` and
+`routing` is optional and openrouter-only: it is passed as the request's `provider` field, so `sort` of `price`, `throughput` or `latency` steers which upstream serves the model, and `order` names the ones preferred. `baseUrl` is optional: without it, `https://api.anthropic.com`, `https://chatgpt.com/backend-api/codex` and
 `https://openrouter.ai/api/v1`. The models are those each provider lists, and of OpenRouter's, those that take tools.
 
 | Variable   | Meaning                                               |

@@ -42,7 +42,7 @@ export type CacheMode = (typeof CACHE_MODES)[number];
 
 export type ProviderConfig = { apiKey: string; baseUrl: string };
 export type ModelMeta = { id: string; name: string; contextWindow: number; levels: ThinkingLevel[]; listed: any };
-export type Model = ModelMeta & ProviderConfig & { provider: string };
+export type Model = ModelMeta & ProviderConfig & { provider: string; routing?: object };
 export type RequestOptions = { origin: string; thinking: ThinkingLevel; cache: CacheMode; signal: AbortSignal };
 export type StreamCallback = (kind: "text" | "thinking", delta: string) => void;
 

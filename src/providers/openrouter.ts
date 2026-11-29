@@ -86,6 +86,7 @@ export const openrouter: ProviderApi = {
           function: { name, description, parameters },
         })),
         reasoning: thinking === "off" || thinking === "on" ? { enabled: thinking === "on" } : { effort: thinking },
+        ...(model.routing && { provider: model.routing }),
         ...(cache !== "none" && { session_id: origin }),
       },
     };
