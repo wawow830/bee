@@ -110,11 +110,14 @@ function replaySession(sid: string) {
   for (const [index, { user, reply, result }] of sessions.read(sid).entries()) {
     if (user) emitUserMessage(sid, user, index);
     if (result) {
-      const call = calls.get(result.call)!;
-      emitToolStart(sid, call);
-      emitToolResult(sid, call, result);
+      const call = calls.get(result.call);
+      if (call) {
+        emitToolStart(sid, call);
+        emitToolResult(sid, call, result);
+      }
     }
-    for (const block of reply?.content ?? []) {
+    if (!reply || (reply.end && reply.end !== "cut")) continue;
+    for (const block of reply.content) {
       if (block.type === "text") sendChunk(sid, "agent_message", block.text);
       if (block.type === "thinking") sendChunk(sid, "agent_thought", block.text);
       if (block.type === "call") calls.set(block.id, block);

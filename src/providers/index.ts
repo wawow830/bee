@@ -73,7 +73,7 @@ export function sanitizeHistory(history: MessageEntry[]): MessageEntry[] {
           }
         }
       }
-      if (reply.end === "failed" || reply.end === "stopped" || reply.end === "refused") continue;
+      if (reply.end && reply.end !== "cut") continue;
       sinceLastReply = out.length + 1;
       for (const block of reply.content) if (block.type === "call") pendingCalls.set(block.id, block);
     }
