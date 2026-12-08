@@ -78,7 +78,7 @@ export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal, 
 
   let saved = false;
   try {
-    const [status] = await once(child, "exit");
+    const [status, termSignal] = await once(child, "exit");
     const raw = readFileSync(outPath);
     const text = raw.toString("utf8").trimEnd();
     const image = await new Bun.Image(raw).metadata().catch(() => undefined);
@@ -90,7 +90,14 @@ export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal, 
           : undefined;
     saved = !format;
 
-    const suffix = timedOut ? notice(`timeout after ${timeout}s`) : "";
+    const fail = timedOut
+      ? `timeout after ${timeout}s`
+      : stopped
+        ? "stopped"
+        : status !== 0
+          ? `exit ${status ?? termSignal}`
+          : "";
+    const suffix = fail ? notice(fail) : "";
     const withSuffix = (body: string): TextBlock => ({
       type: "text",
       text: [body, suffix].filter(Boolean).join("\n"),
@@ -103,7 +110,7 @@ export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal, 
           ? [{ type: "image", data: raw.toString("base64"), mimeType: format }, ...(suffix ? [withSuffix("")] : [])]
           : [withSuffix(notice(`output saved to ${outPath}`))];
 
-    return { content, failed: stopped || status !== 0 };
+    return { content, failed: Boolean(fail) };
   } finally {
     clearTimeout(timeoutTimer);
     clearTimeout(graceTimer);
