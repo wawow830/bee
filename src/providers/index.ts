@@ -163,7 +163,11 @@ async function refreshCatalog(catalogDir: string, provider: string, config: Prov
   }
 }
 
-async function loadProviderModels(catalogDir: string, provider: string, config: ProviderConfig): Promise<Model[]> {
+async function loadProviderModels(
+  catalogDir: string,
+  provider: string,
+  config: ProviderConfig & { routing?: object },
+): Promise<Model[]> {
   // Refresh in the background for next startup; only block when no cached catalog exists yet.
   const refresh = refreshCatalog(catalogDir, provider, config).catch(() => {});
   const dest = join(catalogDir, `${provider}.json`);
@@ -175,14 +179,18 @@ async function loadProviderModels(catalogDir: string, provider: string, config: 
 export async function loadModels(home: string): Promise<Model[]> {
   const modelsFile = join(home, "models.json");
   const catalogDir = join(home, "catalog");
-  const configs: Record<string, { apiKey: string; baseUrl?: string }> =
+  const configs: Record<string, { apiKey: string; baseUrl?: string; routing?: object }> =
     JSON.parse(readText(modelsFile, "{}")).providers ?? {};
 
   const lists = await Promise.all(
     Object.entries(configs)
       .filter(([provider]) => provider in PROVIDERS)
-      .map(([provider, { apiKey, baseUrl }]) =>
-        loadProviderModels(catalogDir, provider, { apiKey, baseUrl: baseUrl ?? PROVIDERS[provider].baseUrl }),
+      .map(([provider, { apiKey, baseUrl, routing }]) =>
+        loadProviderModels(catalogDir, provider, {
+          apiKey,
+          baseUrl: baseUrl ?? PROVIDERS[provider].baseUrl,
+          ...(provider === "openrouter" && routing && { routing }),
+        }),
       ),
   );
   return lists.flat().sort((a, b) => compareNames(modelRef(a), modelRef(b)));

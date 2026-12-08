@@ -13,16 +13,23 @@ with the path to `bee.ts` as the executable.
 Providers go in `~/.bee/models.json`: `anthropic`, `openai-codex` and `openrouter`.
 
 ```json
-{ "providers": { "anthropic": { "apiKey": "..." }, "openrouter": { "apiKey": "...", "routing": { "sort": "throughput" } } } }
+{
+  "providers": {
+    "anthropic": { "apiKey": "..." },
+    "openrouter": { "apiKey": "...", "routing": { "sort": "throughput" } }
+  }
+}
 ```
 
-`routing` is optional and openrouter-only: it is passed as the request's `provider` field, so `sort` of `price`, `throughput` or `latency` steers which upstream serves the model, and `order` names the ones preferred. `baseUrl` is optional: without it, `https://api.anthropic.com`, `https://chatgpt.com/backend-api/codex` and
-`https://openrouter.ai/api/v1`. The models are those each provider lists, and of OpenRouter's, those that take tools.
+The optional OpenRouter `routing` object is passed as the request's `provider` field.
 
-| Variable      | Meaning                                                       |
-| ------------- | ------------------------------------------------------------- |
+`baseUrl` is optional. The defaults are `https://api.anthropic.com`, `https://chatgpt.com/backend-api/codex` and
+`https://openrouter.ai/api/v1`. Bee lists the models from each provider, filtering OpenRouter to those that take tools.
+
+| Variable      | Meaning                                                        |
+| ------------- | -------------------------------------------------------------- |
 | `BEE_HOME`    | Where bee keeps its files. Without it, `~/.bee`. Set in `bash` |
-| `BEE_SESSION` | Set in `bash` to the path of the active session `.jsonl` file |
+| `BEE_SESSION` | Set in `bash` to the path of the active session `.jsonl` file  |
 
 A session begins with the settings in `~/.bee/settings.json`. bee chooses none itself, so it sets each:
 
@@ -31,9 +38,10 @@ A session begins with the settings in `~/.bee/settings.json`. bee chooses none i
 ```
 
 Model, thinking and cache can be changed per session from the editor. A prompt is sent only with a model there is a key
-for, a thinking level it lists, and a cache of `none`, `short` (five minutes) or `long` (an hour); else it fails, saying
-which. What was said is sent to whichever provider is asked as it can read it: its own thinking, sealed as it gave it,
-and of another's what its API carries. Anthropic and Codex each carry only their own thinking; OpenRouter carries the
+for, a thinking level it lists, and a cache of `none`, `short` or `long`; else it fails, saying which. Where supported,
+`short` requests five minutes and `long` requests an hour. Upstreams with automatic caching control their own cache
+lifetime. What was said is sent to whichever provider is asked as it can read it: its own thinking, sealed as it gave
+it, and of another's what its API carries. Anthropic and Codex each carry only their own thinking; OpenRouter carries the
 text of another's. So a session can change provider, and change back to find its thinking as it was.
 
 ### In a terminal
