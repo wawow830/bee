@@ -316,10 +316,11 @@ function renderFrame() {
   visibleRowCount = visible.length;
 
   const frame = [...visible, ...footer].slice(-out.rows);
+  const cursorRow = Math.max(1, Math.min(out.rows, frame.length - rowsBelowCursor));
   const cursorCol = PAD.length + displayWidth(beforeCursor.at(-1)!) + 1;
   const body = frame.map((row) => row + "\x1b[K").join("\r\n");
   // Synchronized output (DEC mode 2026) avoids flicker during full-frame redraws.
-  out.write(`\x1b[?2026h\x1b[H${body}\x1b[J\x1b[${frame.length - rowsBelowCursor};${cursorCol}H\x1b[?2026l`);
+  out.write(`\x1b[?2026h\x1b[H${body}\x1b[J\x1b[${cursorRow};${cursorCol}H\x1b[?2026l`);
 }
 
 const VOICES: Record<"thought" | "reply", VoiceStyle> = {
@@ -422,8 +423,10 @@ const updateHandlers: Record<string, (update: SessionUpdate) => void> = {
 };
 
 const agentProc = spawn(process.execPath, [join(import.meta.dir, "bee.ts")], {
-  stdio: ["pipe", "pipe", interactive ? "ignore" : "inherit"],
+  stdio: ["pipe", "pipe", interactive ? "pipe" : "inherit"],
 });
+let agentStderr = "";
+agentProc.stderr?.on("data", (chunk) => (agentStderr = (agentStderr + chunk).slice(-4096)));
 const rpcPending = new Map<number, PromiseWithResolvers<any>>();
 let nextRpcId = 0;
 let headlessAnswer = "";
@@ -442,7 +445,7 @@ const agentExit = new Promise<number>((resolveExit) => {
     for (const deferred of rpcPending.values()) deferred.reject(new Error("bee exited"));
     rpcPending.clear();
     resolveExit(code ?? 1);
-    if (interactive) quit(code ?? 1);
+    if (interactive) quit(code ?? 1, code ? agentStderr : "");
   });
 });
 
@@ -466,6 +469,7 @@ function quit(code = 0, message = ""): never {
   const finalTranscript = layoutTranscript()
     .map((row) => row.text + "\n")
     .join("");
+  if (process.stdin.isTTY) process.stdin.setRawMode(false);
   // Disable mouse tracking, bracketed paste, and alt-screen, then dump the transcript to the main buffer.
   out.write("\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?1049l" + finalTranscript + message);
   process.exit(code);
@@ -814,6 +818,8 @@ async function runHeadless(): Promise<number> {
 }
 
 if (interactive) {
+  for (const sig of ["SIGHUP", "SIGTERM"] as const) process.on(sig, () => quit(1));
+  process.on("uncaughtException", (error) => quit(1, `${error.stack ?? error.message}\n`));
   // Enter alternate screen, enable bracketed paste, and enable SGR mouse reporting.
   out.write("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
   process.stdin.setRawMode(true).setEncoding("utf8").on("data", handleInput);
