@@ -2,13 +2,14 @@ import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { notice, type TextBlock, type ToolCall, type ToolResult, type ToolSchema } from "./types";
 
 const MAX_CHARS = 20_000;
 const MAX_PIXELS = 2_000;
+const MAX_BYTES = MAX_PIXELS * MAX_PIXELS * 4;
 const DEFAULT_TIMEOUT = 30;
 const KILL_GRACE_MS = 1_000;
 const MAX_TIMER_MS = 0x7fffffff;
@@ -79,11 +80,11 @@ export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal, 
   let saved = false;
   try {
     const [status, termSignal] = await once(child, "exit");
-    const raw = readFileSync(outPath);
-    const text = raw.toString("utf8").trimEnd();
-    const image = await new Bun.Image(raw).metadata().catch(() => undefined);
+    const raw = statSync(outPath).size <= MAX_BYTES ? readFileSync(outPath) : undefined;
+    const text = raw && isUtf8(raw) ? raw.toString("utf8").trimEnd() : undefined;
+    const image = raw && text === undefined ? await new Bun.Image(raw).metadata().catch(() => undefined) : undefined;
     const format =
-      isUtf8(raw) && text.length <= MAX_CHARS
+      text !== undefined && text.length <= MAX_CHARS
         ? "text"
         : image && IMAGE_FORMATS.includes(image.format) && Math.max(image.width, image.height) <= MAX_PIXELS
           ? `image/${image.format}`
@@ -105,9 +106,9 @@ export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal, 
 
     const content: ToolResult["content"] =
       format === "text"
-        ? [withSuffix(text)]
+        ? [withSuffix(text!)]
         : format
-          ? [{ type: "image", data: raw.toString("base64"), mimeType: format }, ...(suffix ? [withSuffix("")] : [])]
+          ? [{ type: "image", data: raw!.toString("base64"), mimeType: format }, ...(suffix ? [withSuffix("")] : [])]
           : [withSuffix(notice(`output saved to ${outPath}`))];
 
     return { content, failed: Boolean(fail) };
