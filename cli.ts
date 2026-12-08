@@ -573,9 +573,14 @@ function enqueue(text: string, runCommand?: () => Promise<unknown>) {
 
 type SlashCommand = { id: string; current: string; values: Map<string, () => Promise<unknown>> };
 
-function uniqueEntries(pairs: [string, () => Promise<unknown>][]) {
+function uniqueEntries(items: [string, () => Promise<unknown>, string?][]) {
+  const counts = new Map<string, number>();
+  for (const [label] of items) counts.set(label, (counts.get(label) ?? 0) + 1);
   const map = new Map<string, () => Promise<unknown>>();
-  for (const [name, action] of pairs) if (name && !map.has(name)) map.set(name, action);
+  for (const [label, action, tag] of items) {
+    const key = !label ? (tag ?? "") : tag && counts.get(label)! > 1 ? `${label} (${tag})` : label;
+    if (key && !map.has(key)) map.set(key, action);
+  }
   return map;
 }
 
@@ -600,7 +605,11 @@ function slashCommands(): SlashCommand[] {
       ["new", () => openSession()],
       ...localSessions
         .filter((s) => s.sessionId !== sessionId)
-        .map((s): [string, () => Promise<void>] => [s.title ?? "", () => openSession(s.sessionId)]),
+        .map((s): [string, () => Promise<void>, string] => [
+          s.title ?? "",
+          () => openSession(s.sessionId),
+          s.sessionId.slice(0, 8),
+        ]),
     ]),
   };
   const forkCmd: SlashCommand = {
@@ -609,9 +618,10 @@ function slashCommands(): SlashCommand[] {
     values: uniqueEntries(
       [...forkCursors]
         .reverse()
-        .map(([cursorId, text]): [string, () => Promise<void>] => [
+        .map(([cursorId, text]): [string, () => Promise<void>, string] => [
           text.trim().split("\n")[0],
           () => forkFromCursor(cursorId, text),
+          `#${cursorId}`,
         ]),
     ),
   };
