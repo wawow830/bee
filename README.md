@@ -19,9 +19,10 @@ Providers go in `~/.bee/agent/models.json`: `anthropic`, `openai-codex` and `ope
 `routing` is optional and openrouter-only: it is passed as the request's `provider` field, so `sort` of `price`, `throughput` or `latency` steers which upstream serves the model, and `order` names the ones preferred. `baseUrl` is optional: without it, `https://api.anthropic.com`, `https://chatgpt.com/backend-api/codex` and
 `https://openrouter.ai/api/v1`. The models are those each provider lists, and of OpenRouter's, those that take tools.
 
-| Variable   | Meaning                                               |
-| ---------- | ----------------------------------------------------- |
-| `BEE_HOME` | Where bee keeps its files. Without it, `~/.bee/agent` |
+| Variable      | Meaning                                                       |
+| ------------- | ------------------------------------------------------------- |
+| `BEE_HOME`    | Where bee keeps its files. Without it, `~/.bee/agent`         |
+| `BEE_SESSION` | Set in `bash` to the path of the active session `.jsonl` file |
 
 A session begins with the settings in `~/.bee/agent/settings.json`. bee chooses none itself, so it sets each:
 
@@ -40,10 +41,18 @@ text of another's. So a session can change provider, and change back to find its
 `cli.ts` runs `bee.ts` and talks to it over ACP, as an editor would. `bun link` puts it on your path as `bee`.
 
 ```sh
-bee            # new session
-bee -c         # continue the latest session here
-bee "…"        # start with a prompt
+bee                  # new session
+bee -c               # continue the latest session here
+bee -s <id|path>     # open or create a session (file path if it contains /)
+bee -m <model>       # set model (-t for thinking, --cache for cache)
+bee --models         # list available models and their thinking levels
+bee "…"              # start with a prompt
+cmd | bee "…"        # read stdin and prompt, print the final answer and exit
 ```
+
+When either stdin or stdout is not a TTY, `bee` runs headless: it reads piped stdin if any, runs one turn, prints the
+final answer to stdout, and exits. Setting flags (`-m`, `-t`, `--cache`) match the same way as `/model`, `/thinking`
+and `/cache`. Copying a session file (`cp a.jsonl b.jsonl`) produces a cache-warm fork.
 
 Enter sends. While bee works, Enter steers: bee reads what you said once the commands it is running end, in the same
 turn, and until then it waits under the transcript. Alt-Enter queues it for when the turn is over. Enter with nothing

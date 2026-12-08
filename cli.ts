@@ -3,8 +3,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
   amber,
@@ -23,26 +23,98 @@ import {
   type Styler,
   type VoiceStyle,
 } from "./src/markdown";
+import { loadModels } from "./src/providers";
+import { CONFIG_KEYS, modelRef, rpcError, type ConfigKey, type ConfigValues } from "./src/types";
 
 // ── CLI Arguments ───────────────────────────────────────────────────────────
 
-const USAGE = `bee            new session
-bee -c         continue the latest session here
-bee "…"        start with a prompt
+const USAGE = `bee [options] [prompt]
+
+  -c, --continue        continue the latest session here
+  -s, --session <id>    open or create a session (file path if it contains /)
+  -m, --model <model>   set model
+  -t, --thinking <lvl>  set thinking level
+  --cache <mode>        set cache mode (none, short, long)
+  --models              list available models and thinking levels
+  -h, --help            show this help
 `;
 
-const args = process.argv.slice(2);
-const flags = args.filter((arg) => arg.startsWith("-") && arg !== "-c");
-if (flags.length) {
-  const isHelp = flags.every((flag) => flag === "-h" || flag === "--help");
-  (isHelp ? process.stdout : process.stderr).write(USAGE);
-  process.exit(isHelp ? 0 : 2);
+const VALUE_FLAGS: Record<string, ConfigKey | "session"> = {
+  "-s": "session",
+  "--session": "session",
+  "-m": "model",
+  "--model": "model",
+  "-t": "thinking",
+  "--thinking": "thinking",
+  "--cache": "cache",
+};
+
+function parseArgs(argv: string[]) {
+  let resumeLatest = false;
+  let listModels = false;
+  let sessionTarget: string | undefined;
+  const overrides: ConfigValues = {};
+  const promptParts: string[] = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") {
+      promptParts.push(...argv.slice(i + 1));
+      break;
+    }
+    if (arg === "-h" || arg === "--help") {
+      process.stdout.write(USAGE);
+      process.exit(0);
+    }
+    if (arg === "--models") {
+      listModels = true;
+      continue;
+    }
+    if (arg === "-c" || arg === "--continue") {
+      resumeLatest = true;
+      continue;
+    }
+    const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    const target = VALUE_FLAGS[flag];
+    if (target) {
+      const value = eq >= 0 ? arg.slice(eq + 1) : argv[++i];
+      if (!value) {
+        process.stderr.write(`Missing value for ${flag}\n`);
+        process.exit(2);
+      }
+      if (target === "session") sessionTarget = value;
+      else overrides[target] = value;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      process.stderr.write(`Unknown option: ${arg}\n\n${USAGE}`);
+      process.exit(2);
+    }
+    promptParts.push(arg);
+  }
+  if (resumeLatest && sessionTarget) {
+    process.stderr.write("Cannot combine -c and -s\n");
+    process.exit(2);
+  }
+  return { resumeLatest, listModels, sessionTarget, overrides, initialPrompt: promptParts.join(" ").trim() };
 }
-const resumeLatest = args.includes("-c");
-const initialPrompt = args
-  .filter((arg) => arg !== "-c")
-  .join(" ")
-  .trim();
+
+const { resumeLatest, listModels, sessionTarget, overrides, initialPrompt } = parseArgs(process.argv.slice(2));
+
+if (listModels) {
+  const home = process.env.BEE_HOME ?? join(homedir(), ".bee", "agent");
+  const models = await loadModels(home);
+  const width = Math.max(0, ...models.map((m) => modelRef(m).length));
+  for (const m of models) {
+    const ref = modelRef(m);
+    const levels = m.levels.join(" ");
+    process.stdout.write(levels ? `${ref.padEnd(width)}  ${levels}\n` : `${ref}\n`);
+  }
+  process.exit(0);
+}
+
+const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 // ── Transcript & Viewport ───────────────────────────────────────────────────
 
@@ -312,6 +384,7 @@ function appendNote(text: string, styler = dark) {
 // ── ACP Client ──────────────────────────────────────────────────────────────
 
 type SessionUpdate = {
+  sessionUpdate: string;
   content: { text: string };
   messageId: string;
   cursorId: string;
@@ -365,6 +438,7 @@ const updateHandlers: Record<string, (update: SessionUpdate) => void> = {
 const agentProc = spawn(process.execPath, [join(import.meta.dir, "bee.ts")], { stdio: ["pipe", "pipe", "ignore"] });
 const rpcPending = new Map<number, PromiseWithResolvers<any>>();
 let nextRpcId = 0;
+let headlessAnswer = "";
 
 const sendRpc = (payload: object) => agentProc.stdin!.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\n");
 
@@ -375,15 +449,30 @@ function rpcCall(method: string, params: object): Promise<any> {
   return deferred.promise;
 }
 
+const agentExit = new Promise<number>((resolveExit) => {
+  agentProc.on("exit", (code) => {
+    for (const deferred of rpcPending.values()) deferred.reject(new Error("bee exited"));
+    rpcPending.clear();
+    resolveExit(code ?? 1);
+    if (interactive) quit(code ?? 1);
+  });
+});
+
 createInterface({ input: agentProc.stdout! }).on("line", (line) => {
   const { id, method, params, result, error } = JSON.parse(line);
-  if (method) return updateHandlers[params.update?.sessionUpdate]?.(params.update);
+  if (method) {
+    const update: SessionUpdate | undefined = params.update;
+    if (!update) return;
+    if (interactive) return updateHandlers[update.sessionUpdate]?.(update);
+    if (update.sessionUpdate === "tool_call") headlessAnswer = "";
+    else if (update.sessionUpdate === "agent_message_chunk") headlessAnswer += update.content.text;
+    return;
+  }
   const deferred = rpcPending.get(id);
   rpcPending.delete(id);
-  if (error) deferred?.reject(new Error(error.message));
+  if (error) deferred?.reject(rpcError(error.code, error.message));
   else deferred?.resolve(result);
 });
-agentProc.on("exit", (code) => quit(code ?? 1));
 
 function quit(code = 0, message = ""): never {
   const finalTranscript = layoutTranscript()
@@ -406,17 +495,55 @@ let sendChain: Promise<unknown> = Promise.resolve();
 const listSessions = async (): Promise<SessionSummary[]> => (await rpcCall("session/list", { cwd })).sessions;
 const cancelTurn = () => sendRpc({ method: "session/cancel", params: { sessionId } });
 
-async function openSession(id?: string) {
+async function openSession(id?: string, method?: "session/new" | "session/load" | "session/resume", createId?: string) {
   [usageLabel, sessionTitle, scrollAnchor, historyIndex] = ["", "", undefined, 0];
   for (const list of [transcript, promptHistory]) list.length = 0;
   for (const map of [toolCalls, userMessagesById, forkCursors, historyDrafts]) map.clear();
-  const opened = await rpcCall(id ? "session/load" : "session/new", { sessionId: id, cwd, mcpServers: [] });
-  sessionId = id ?? opened.sessionId;
+  const rpcMethod = method ?? (id ? "session/load" : "session/new");
+  const opened = await rpcCall(rpcMethod, { sessionId: id ?? createId, cwd, mcpServers: [] });
+  sessionId = opened.sessionId ?? id;
   configOptions = opened.configOptions;
-  listSessions().then(
-    (list) => (localSessions = list),
-    (error) => appendNote(error.message, red),
-  );
+  if (interactive) {
+    listSessions().then(
+      (list) => (localSessions = list),
+      (error) => appendNote(error.message, red),
+    );
+  }
+}
+
+async function openTargetSession(loadHistory: boolean) {
+  const existingMethod = loadHistory ? "session/load" : "session/resume";
+  if (sessionTarget) {
+    const target = sessionTarget.includes("/") ? resolve(sessionTarget) : sessionTarget;
+    try {
+      await openSession(target, existingMethod);
+    } catch (error: any) {
+      if (error.code !== -32002) throw error;
+      await openSession(undefined, "session/new", target);
+    }
+    return;
+  }
+  const latest = resumeLatest ? (await listSessions())[0] : undefined;
+  await openSession(latest?.sessionId, latest ? existingMethod : "session/new");
+}
+
+async function applyConfigOverrides() {
+  for (const key of CONFIG_KEYS) {
+    const query = overrides[key];
+    if (query === undefined) continue;
+    const option = configOptions.find((opt) => opt.id === key);
+    const values = option?.options.map((choice) => choice.value) ?? [];
+    const matched = matchValues(values, query);
+    if (!matched.length) {
+      const hint = values.length && values.length <= 10 ? ` (${values.join(", ")})` : "";
+      throw new Error(`No ${key} matching "${query}"${hint}`);
+    }
+    if (matched.length > 1) {
+      throw new Error(`Ambiguous ${key} "${query}": ${matched.slice(0, 8).join(", ")}`);
+    }
+    const res = await rpcCall("session/set_config_option", { sessionId, configId: key, value: matched[0] });
+    configOptions = res.configOptions;
+  }
 }
 
 async function forkFromCursor(cursorId: string, text: string) {
@@ -503,6 +630,11 @@ const MATCHERS = [
   (value: string, query: string) => value.includes(query),
 ];
 
+function matchValues(values: string[], query: string) {
+  const q = query.trim().toLowerCase();
+  return MATCHERS.map((fn) => values.filter((v) => fn(v.toLowerCase(), q))).find((list) => list.length) ?? [];
+}
+
 function parseSlashCommand(
   text: string,
   allCommands = slashCommands(),
@@ -515,11 +647,9 @@ function parseSlashCommand(
   }
   const cmd = allCommands.find((c) => c.id === id);
   if (!cmd) return;
-  const query = argText.trim().toLowerCase();
-  const keys = [...cmd.values.keys()];
-  const matched = MATCHERS.map((fn) => keys.filter((k) => fn(k.toLowerCase(), query))).find((list) => list.length);
-  const matches = (matched ?? []).map((value) => `/${id} ${value}`);
-  return { matches, commandId: id, execute: matched?.length === 1 ? cmd.values.get(matched[0]) : undefined };
+  const matched = matchValues([...cmd.values.keys()], argText);
+  const matches = matched.map((value) => `/${id} ${value}`);
+  return { matches, commandId: id, execute: matched.length === 1 ? cmd.values.get(matched[0]) : undefined };
 }
 
 // ── Keyboard & Mouse Input ──────────────────────────────────────────────────
@@ -639,17 +769,64 @@ function handleInput(chunk: string) {
 
 // ── Bootstrap ───────────────────────────────────────────────────────────────
 
-// Enter alternate screen, enable bracketed paste, and enable SGR mouse reporting.
-out.write("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
-process.stdin.setRawMode(true).setEncoding("utf8").on("data", handleInput);
-out.on("resize", scheduleRender);
-renderFrame();
+if (interactive) {
+  // Enter alternate screen, enable bracketed paste, and enable SGR mouse reporting.
+  out.write("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
+  process.stdin.setRawMode(true).setEncoding("utf8").on("data", handleInput);
+  out.on("resize", scheduleRender);
+  renderFrame();
 
-// The prompt is up before bee is: what is sent waits for the session to open.
-async function begin() {
-  await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: { session: { cursors: {} } } });
-  const latest = resumeLatest ? (await listSessions())[0] : undefined;
-  await openSession(latest?.sessionId);
+  // The prompt is up before bee is: what is sent waits for the session to open.
+  async function begin() {
+    await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: { session: { cursors: {} } } });
+    await openTargetSession(true);
+    await applyConfigOverrides();
+  }
+  sendChain = begin().catch((error) => quit(1, error.message + "\n"));
+  if (initialPrompt) enqueue(initialPrompt);
+} else {
+  let cancelled = false;
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.on(sig, () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (sessionId) cancelTurn();
+      else {
+        agentProc.stdin!.end();
+        process.exit(130);
+      }
+    });
+  }
+  try {
+    const piped = process.stdin.isTTY ? "" : (await new Response(Bun.stdin.stream()).text()).trim();
+    const prompt = [initialPrompt, piped].filter(Boolean).join("\n\n");
+    if (!prompt && !resumeLatest && !sessionTarget) {
+      agentProc.stdin!.end();
+      await agentExit;
+      process.stderr.write(USAGE);
+      process.exit(2);
+    }
+    await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    await openTargetSession(false);
+    await applyConfigOverrides();
+    const { stopReason } = await rpcCall("session/prompt", {
+      sessionId,
+      prompt: prompt ? [{ type: "text", text: prompt }] : [],
+    });
+    agentProc.stdin!.end();
+    await agentExit;
+    if (headlessAnswer) out.write(headlessAnswer.endsWith("\n") ? headlessAnswer : headlessAnswer + "\n");
+    if (stopReason === "cancelled") process.exit(130);
+    if (stopReason !== "end_turn") {
+      process.stderr.write(`${stopReason}\n`);
+      process.exit(1);
+    }
+    process.exit(0);
+  } catch (error: any) {
+    agentProc.stdin!.end();
+    await agentExit;
+    if (cancelled) process.exit(130);
+    process.stderr.write(`${error.message}\n`);
+    process.exit(1);
+  }
 }
-sendChain = begin().catch((error) => quit(1, error.message + "\n"));
-if (initialPrompt) enqueue(initialPrompt);

@@ -146,7 +146,9 @@ function needsReply(sid: string) {
 
 async function executeToolCall(sid: string, call: ToolCall, signal: AbortSignal) {
   emitToolStart(sid, call);
-  const { content, failed } = await runBash(sessions.header(sid).cwd, call, signal).catch((error: Error) => ({
+  const { content, failed } = await runBash(sessions.header(sid).cwd, call, signal, {
+    BEE_SESSION: sessions.path(sid),
+  }).catch((error: Error) => ({
     content: [{ type: "text" as const, text: notice(error.message) }],
     failed: true,
   }));
@@ -240,7 +242,7 @@ const handlers: Record<string, (params: any) => unknown> = {
       },
     };
   },
-  "session/new": ({ cwd }) => openSession(sessions.create(cwd)),
+  "session/new": ({ cwd, sessionId }) => openSession(sessions.create(cwd, sessionId)),
   "session/resume": ({ sessionId }) => openSession(sessionId),
   "session/load": ({ sessionId }) => {
     replaySession(sessionId);

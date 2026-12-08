@@ -10,7 +10,7 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   CACHE_MODES,
   CONFIG_KEYS,
@@ -71,59 +71,69 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
   const sessionsDir = join(home, "sessions");
   mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
 
-  const pathFor = (sid: string) => join(sessionsDir, `${sid}.jsonl`);
+  const isValidSid = (sid: string) => (sid.includes("/") ? sid.length > 0 && !sid.endsWith("/") : /^[\w-]+$/.test(sid));
+  const normalize = (sid: string) => (sid.includes("/") ? resolve(sid) : sid);
+  const pathFor = (sid: string) => (sid.includes("/") ? resolve(sid) : join(sessionsDir, `${sid}.jsonl`));
   const pending = new Map<string, SessionLine[]>();
   const cache = new Map<string, { size: number; lines: SessionLine[] }>();
 
-  function create(cwd: string) {
+  function create(cwd: string, requestedSid?: string) {
     const config: ConfigValues = JSON.parse(readText(join(home, "settings.json"), "{}"));
     for (const key of CONFIG_KEYS) if (!(key in config)) throw new Error(`settings.json sets no ${key}`);
+    if (requestedSid !== undefined && !isValidSid(requestedSid))
+      throw rpcError(-32602, `Invalid session ${requestedSid}`);
+    const sid = requestedSid === undefined ? randomUUID() : normalize(requestedSid);
+    if (pending.has(sid) || existsSync(pathFor(sid))) throw rpcError(-32602, `Session already exists ${sid}`);
     const began: SessionHeader = {
       cwd,
       prompt: `\nYou are an agent in the bee harness.\n\n${loadInstructions(home, cwd)}`.trimEnd(),
       tools,
       timestamp: Date.now(),
     };
-    const sid = randomUUID();
     pending.set(sid, [{ ...config, began }]);
     return sid;
   }
 
   function read(sid: string): SessionLine[] {
-    const held = pending.get(sid);
+    const id = normalize(sid);
+    const held = pending.get(id);
     if (held) return held;
-    if (!/^[\w-]+$/.test(sid) || !existsSync(pathFor(sid))) throw rpcError(-32002, `No session ${sid}`);
-    const { size } = statSync(pathFor(sid));
-    if (cache.get(sid)?.size !== size) {
-      cache.set(sid, { size, lines: readText(pathFor(sid)).trimEnd().split("\n").map(parseJson) });
+    const path = pathFor(id);
+    if (!isValidSid(id) || !existsSync(path)) throw rpcError(-32002, `No session ${sid}`);
+    const { size } = statSync(path);
+    if (cache.get(id)?.size !== size) {
+      cache.set(id, { size, lines: readText(path).trimEnd().split("\n").map(parseJson) });
     }
-    return cache.get(sid)!.lines;
+    return cache.get(id)!.lines;
   }
 
   function append(sid: string, ...added: SessionLine[]) {
-    const held = pending.get(sid);
+    const id = normalize(sid);
+    const held = pending.get(id);
     if (held && !added.some(isMessageEntry)) return void held.push(...added);
 
+    const path = pathFor(id);
     const batch = held ? [{ ...held[0], title: titleOf(added) }, ...held.slice(1), ...added] : added;
     const payload = batch.map((line) => JSON.stringify(line) + "\n").join("");
     let fd: number;
     try {
+      if (held) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       // Use O_APPEND for existing sessions so a deleted file stays deleted rather than recreated headless.
-      fd = openSync(pathFor(sid), held ? "wx" : constants.O_WRONLY | constants.O_APPEND);
+      fd = openSync(path, held ? "wx" : constants.O_WRONLY | constants.O_APPEND);
     } catch (error: any) {
       throw error.code === "ENOENT" ? rpcError(-32002, `No session ${sid}`) : error;
     }
     try {
       writeSync(fd, payload);
-      pending.delete(sid);
+      pending.delete(id);
     } finally {
       closeSync(fd);
     }
 
     const bytes = Buffer.byteLength(payload);
-    const size = statSync(pathFor(sid)).size;
-    const cached = cache.get(sid);
-    if (held && size === bytes) cache.set(sid, { size, lines: batch });
+    const size = statSync(path).size;
+    const cached = cache.get(id);
+    if (held && size === bytes) cache.set(id, { size, lines: batch });
     else if (cached && cached.size + bytes === size) {
       cached.size = size;
       cached.lines.push(...added);
@@ -206,6 +216,7 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
     create,
     read,
     append,
+    path: pathFor,
     header,
     origin,
     history,

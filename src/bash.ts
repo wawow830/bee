@@ -32,7 +32,7 @@ export const BASH_TOOL: ToolSchema = {
 
 const IMAGE_FORMATS = ["png", "jpeg", "gif", "webp"];
 
-export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal) {
+export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal, env?: Record<string, string>) {
   const { command, timeout = DEFAULT_TIMEOUT } = call.arguments;
   if (call.name !== BASH_TOOL.name) throw new Error("tool does not exist");
   if (typeof command !== "string") throw new Error("command must be a string");
@@ -43,7 +43,12 @@ export async function runBash(cwd: string, call: ToolCall, signal: AbortSignal) 
   // Redirect stdout/stderr to a file so detached child processes don't keep pipes open past shell exit.
   const outPath = join(tmpdir(), `bee-${randomUUID()}`);
   const outFd = openSync(outPath, "w");
-  const child = spawn("bash", ["-c", command], { cwd, stdio: ["ignore", outFd, outFd], detached: true });
+  const child = spawn("bash", ["-c", command], {
+    cwd,
+    env: env ? { ...process.env, ...env } : process.env,
+    stdio: ["ignore", outFd, outFd],
+    detached: true,
+  });
 
   const killGroup = (sig: NodeJS.Signals) => {
     try {
