@@ -121,7 +121,11 @@ export function renderCodeLine(line: string, maxWidth: number, styler: Styler) {
   return hangIndent(indent, wordWrap(body, Math.max(1, maxWidth - indent.length)).map(styler));
 }
 
-const isFence = (line: string) => /^\s*```/.test(line);
+const fenceOf = (line: string) => line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+const isClosingFence = (line: string, fence: string) => {
+  const trimmed = line.trim();
+  return trimmed.length >= fence.length && trimmed === fence[0].repeat(trimmed.length);
+};
 const isTableRow = (line: string) => line.trimStart().startsWith("|");
 const isTableRule = (line: string) => /^[\s|:-]+$/.test(line) && line.includes("-");
 const splitTableCells = (line: string) =>
@@ -177,12 +181,18 @@ function* parseBlocks(text: string, complete: boolean): Generator<MarkdownBlock>
       [gapBefore, i] = [true, i + 1];
       continue;
     }
-    const kind: BlockKind = isFence(lines[i]) ? "code" : isTableRow(lines[i]) ? "table" : "prose";
-    const end = {
-      code: Math.min(lines.length, findEnd(i + 1, isFence) + 1),
-      table: findEnd(i, (line) => !isTableRow(line)),
-      prose: i + 1,
-    }[kind];
+    const fence = fenceOf(lines[i]);
+    const next = lines[i + 1] ?? "";
+    const kind: BlockKind = fence
+      ? "code"
+      : isTableRow(lines[i]) && isTableRow(next) && isTableRule(next)
+        ? "table"
+        : "prose";
+    const end = fence
+      ? Math.min(lines.length, findEnd(i + 1, (line) => isClosingFence(line, fence)) + 1)
+      : kind === "table"
+        ? findEnd(i, (line) => !isTableRow(line))
+        : i + 1;
     const nextStarted =
       end < lines.length - 1 || Boolean(lines[end]?.trim()) || (kind !== "table" && end < lines.length);
     yield { kind, lines: lines.slice(i, end), gapBefore, complete: complete || nextStarted };
@@ -190,8 +200,8 @@ function* parseBlocks(text: string, complete: boolean): Generator<MarkdownBlock>
   }
 }
 
-function renderCodeBlock([, ...lines]: string[], maxWidth: number, baseStyle: number) {
-  const body = isFence(lines.at(-1) ?? "") ? lines.slice(0, -1) : lines;
+function renderCodeBlock([open, ...lines]: string[], maxWidth: number, baseStyle: number) {
+  const body = isClosingFence(lines.at(-1) ?? "", fenceOf(open)!) ? lines.slice(0, -1) : lines;
   return body.flatMap((line) => renderCodeLine(line, maxWidth, applyStyle(baseStyle | STYLE_CODE)));
 }
 
