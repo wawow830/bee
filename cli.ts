@@ -421,7 +421,9 @@ const updateHandlers: Record<string, (update: SessionUpdate) => void> = {
   },
 };
 
-const agentProc = spawn(process.execPath, [join(import.meta.dir, "bee.ts")], { stdio: ["pipe", "pipe", "ignore"] });
+const agentProc = spawn(process.execPath, [join(import.meta.dir, "bee.ts")], {
+  stdio: ["pipe", "pipe", interactive ? "ignore" : "inherit"],
+});
 const rpcPending = new Map<number, PromiseWithResolvers<any>>();
 let nextRpcId = 0;
 let headlessAnswer = "";
@@ -481,12 +483,14 @@ let sendChain: Promise<unknown> = Promise.resolve();
 const listSessions = async (): Promise<SessionSummary[]> => (await rpcCall("session/list", { cwd })).sessions;
 const cancelTurn = () => sendRpc({ method: "session/cancel", params: { sessionId } });
 
-async function openSession(id?: string, method?: "session/new" | "session/load" | "session/resume", createId?: string) {
+async function openSession(
+  id?: string,
+  method: "session/new" | "session/load" | "session/resume" = id ? "session/load" : "session/new",
+) {
   [usageLabel, sessionTitle, scrollAnchor, historyIndex] = ["", "", undefined, 0];
   for (const list of [transcript, promptHistory]) list.length = 0;
   for (const map of [toolCalls, userMessagesById, forkCursors, historyDrafts]) map.clear();
-  const rpcMethod = method ?? (id ? "session/load" : "session/new");
-  const opened = await rpcCall(rpcMethod, { sessionId: id ?? createId, cwd, mcpServers: [] });
+  const opened = await rpcCall(method, { sessionId: id, cwd, mcpServers: [] });
   sessionId = opened.sessionId ?? id;
   configOptions = opened.configOptions;
   if (interactive) {
@@ -500,12 +504,12 @@ async function openSession(id?: string, method?: "session/new" | "session/load" 
 async function openTargetSession(loadHistory: boolean) {
   const existingMethod = loadHistory ? "session/load" : "session/resume";
   if (sessionTarget) {
-    const target = sessionTarget.includes("/") ? resolve(sessionTarget) : sessionTarget;
+    const target = sessionTarget.includes("/") && !sessionTarget.endsWith("/") ? resolve(sessionTarget) : sessionTarget;
     try {
       await openSession(target, existingMethod);
     } catch (error: any) {
       if (error.code !== -32002) throw error;
-      await openSession(undefined, "session/new", target);
+      await openSession(target, "session/new");
     }
     return;
   }
@@ -755,22 +759,7 @@ function handleInput(chunk: string) {
 
 // ── Bootstrap ───────────────────────────────────────────────────────────────
 
-if (interactive) {
-  // Enter alternate screen, enable bracketed paste, and enable SGR mouse reporting.
-  out.write("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
-  process.stdin.setRawMode(true).setEncoding("utf8").on("data", handleInput);
-  out.on("resize", scheduleRender);
-  renderFrame();
-
-  // The prompt is up before bee is: what is sent waits for the session to open.
-  async function begin() {
-    await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: { session: { cursors: {} } } });
-    await openTargetSession(true);
-    await applyConfigOverrides();
-  }
-  sendChain = begin().catch((error) => quit(1, error.message + "\n"));
-  if (initialPrompt) enqueue(initialPrompt);
-} else {
+async function runHeadless(): Promise<number> {
   let cancelled = false;
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {
@@ -787,22 +776,18 @@ if (interactive) {
     if (listModels) {
       await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: {} });
       const { models } = (await rpcCall("models/list", {})) as { models: { id: string; levels: string[] }[] };
-      agentProc.stdin!.end();
-      await agentExit;
       const width = Math.max(0, ...models.map((m) => m.id.length));
       for (const m of models) {
         const levels = m.levels.join(" ");
         out.write(levels ? `${m.id.padEnd(width)}  ${levels}\n` : `${m.id}\n`);
       }
-      process.exit(0);
+      return 0;
     }
     const piped = process.stdin.isTTY ? "" : (await new Response(Bun.stdin.stream()).text()).trim();
     const prompt = [initialPrompt, piped].filter(Boolean).join("\n\n");
     if (!prompt && !resumeLatest && !sessionTarget) {
-      agentProc.stdin!.end();
-      await agentExit;
       process.stderr.write(USAGE);
-      process.exit(2);
+      return 2;
     }
     await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: {} });
     await openTargetSession(false);
@@ -811,20 +796,38 @@ if (interactive) {
       sessionId,
       prompt: prompt ? [{ type: "text", text: prompt }] : [],
     });
-    agentProc.stdin!.end();
-    await agentExit;
     if (headlessAnswer) out.write(headlessAnswer.endsWith("\n") ? headlessAnswer : headlessAnswer + "\n");
-    if (stopReason === "cancelled") process.exit(130);
+    if (stopReason === "cancelled") return 130;
     if (stopReason !== "end_turn") {
       process.stderr.write(`${stopReason}\n`);
-      process.exit(1);
+      return 1;
     }
-    process.exit(0);
+    return 0;
   } catch (error: any) {
+    if (cancelled) return 130;
+    process.stderr.write(`${error.message}\n`);
+    return 1;
+  } finally {
     agentProc.stdin!.end();
     await agentExit;
-    if (cancelled) process.exit(130);
-    process.stderr.write(`${error.message}\n`);
-    process.exit(1);
   }
+}
+
+if (interactive) {
+  // Enter alternate screen, enable bracketed paste, and enable SGR mouse reporting.
+  out.write("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
+  process.stdin.setRawMode(true).setEncoding("utf8").on("data", handleInput);
+  out.on("resize", scheduleRender);
+  renderFrame();
+
+  // The prompt is up before bee is: what is sent waits for the session to open.
+  async function begin() {
+    await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: { session: { cursors: {} } } });
+    await openTargetSession(true);
+    await applyConfigOverrides();
+  }
+  sendChain = begin().catch((error) => quit(1, error.message + "\n"));
+  if (initialPrompt) enqueue(initialPrompt);
+} else {
+  process.exit(await runHeadless());
 }

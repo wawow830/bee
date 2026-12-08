@@ -246,10 +246,11 @@ const handlers: Record<string, (params: any) => unknown> = {
   },
   "models/list": () => ({ models: models.map((m) => ({ id: modelRef(m), name: m.name, levels: m.levels })) }),
   "session/new": ({ cwd, sessionId }) => openSession(sessions.create(cwd, sessionId)),
-  "session/resume": ({ sessionId }) => openSession(sessionId),
+  "session/resume": ({ sessionId }) => openSession(sessions.normalize(sessionId)),
   "session/load": ({ sessionId }) => {
-    replaySession(sessionId);
-    return openSession(sessionId);
+    const sid = sessions.normalize(sessionId);
+    replaySession(sid);
+    return openSession(sid);
   },
   "session/fork": ({ sessionId, cursorId }) => openSession(sessions.fork(sessionId, cursorId)),
   "session/list": ({ cwd }) => ({ sessions: sessions.list(cwd) }),

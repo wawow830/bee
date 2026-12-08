@@ -71,9 +71,11 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
   const sessionsDir = join(home, "sessions");
   mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
 
-  const isValidSid = (sid: string) => (sid.includes("/") ? sid.length > 0 && !sid.endsWith("/") : /^[\w-]+$/.test(sid));
-  const normalize = (sid: string) => (sid.includes("/") ? resolve(sid) : sid);
-  const pathFor = (sid: string) => (sid.includes("/") ? resolve(sid) : join(sessionsDir, `${sid}.jsonl`));
+  const isPath = (sid: string) => sid.includes("/");
+  const isValidSid = (sid: string) => (isPath(sid) ? !sid.endsWith("/") : /^[\w-]+$/.test(sid));
+  const normalize = (sid: string) => (isPath(sid) && !sid.endsWith("/") ? resolve(sid) : sid);
+  const pathFor = (sid: string) => (isPath(sid) ? normalize(sid) : join(sessionsDir, `${sid}.jsonl`));
+  const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
   const pending = new Map<string, SessionLine[]>();
   const cache = new Map<string, { size: number; lines: SessionLine[] }>();
 
@@ -95,11 +97,12 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
   }
 
   function read(sid: string): SessionLine[] {
+    if (!isValidSid(sid)) throw rpcError(-32002, `No session ${sid}`);
     const id = normalize(sid);
     const held = pending.get(id);
     if (held) return held;
     const path = pathFor(id);
-    if (!isValidSid(id) || !existsSync(path)) throw rpcError(-32002, `No session ${sid}`);
+    if (!isFile(path)) throw rpcError(-32002, `No session ${sid}`);
     const { size } = statSync(path);
     if (cache.get(id)?.size !== size) {
       cache.set(id, { size, lines: readText(path).trimEnd().split("\n").map(parseJson) });
@@ -216,6 +219,7 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
     create,
     read,
     append,
+    normalize,
     path: pathFor,
     header,
     origin,
