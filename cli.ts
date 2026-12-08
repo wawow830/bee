@@ -682,6 +682,23 @@ function stepHistory(delta: number) {
   spliceInput(0, inputBuffer.length, historyDrafts.get(historyIndex) ?? promptHistory.at(-historyIndex));
 }
 
+function stepVertical(delta: -1 | 1) {
+  const width = contentWidth();
+  const rows = hardWrap(inputBuffer, width);
+  const before = hardWrap(inputBuffer.slice(0, cursorPos), width);
+  const target = before.length - 1 + delta;
+  if (target < 0 || target >= rows.length) return stepHistory(-delta);
+  let offset = 0;
+  for (let i = 0; i < target; i++) offset += rows[i].length + (inputBuffer[offset + rows[i].length] === "\n" ? 1 : 0);
+  const col = displayWidth(before.at(-1)!);
+  let pos = 0;
+  for (const { segment, index } of graphemes.segment(rows[target])) {
+    if (displayWidth(rows[target].slice(0, index + segment.length)) > col) break;
+    pos = index + segment.length;
+  }
+  moveCursor(offset + pos);
+}
+
 function handleTab() {
   const matches = parseSlashCommand(tabPrefix || inputBuffer)?.matches ?? [];
   if (matches.length > 1) tabPrefix ||= inputBuffer;
@@ -745,8 +762,8 @@ const KEY_BINDINGS: Record<string, () => unknown> = {
   "\x1b[4~": () => moveCursor(inputBuffer.length),
   "\x1b[D": () => moveCursor(stepGrapheme(-1)),
   "\x1b[C": () => moveCursor(stepGrapheme(1)),
-  "\x1b[A": () => stepHistory(1),
-  "\x1b[B": () => stepHistory(-1),
+  "\x1b[A": () => stepVertical(-1),
+  "\x1b[B": () => stepVertical(1),
   "\x1b": () => handleEsc(),
   "\x03": () => (inputBuffer ? spliceInput(0, inputBuffer.length) : isBusy() ? cancelTurn() : quit()),
 };
