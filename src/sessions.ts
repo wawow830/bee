@@ -199,7 +199,7 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
     const trailingConfig = entries.slice(index).filter((line) => CONFIG_KEYS.some((key) => key in line));
     // A fork is unnamed until something is said in it.
     const head = { ...entries[0], title: undefined };
-    pending.set(forkedId, [head, ...entries.slice(1, index), { forked: sid }, ...trailingConfig]);
+    pending.set(forkedId, [head, ...entries.slice(1, index), { forked: normalize(sid) }, ...trailingConfig]);
     return forkedId;
   }
 

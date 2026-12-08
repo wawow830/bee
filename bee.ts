@@ -255,19 +255,21 @@ const handlers: Record<string, (params: any) => unknown> = {
   "session/fork": ({ sessionId, cursorId }) => openSession(sessions.fork(sessionId, cursorId)),
   "session/list": ({ cwd }) => ({ sessions: sessions.list(cwd) }),
   "session/set_config_option": ({ sessionId, configId, value }) => {
-    sessions.validateConfig(sessionId, configId, value);
-    persist(sessionId, { [configId]: value });
-    return { configOptions: sessions.configOptions(sessionId) };
+    const sid = sessions.normalize(sessionId);
+    sessions.validateConfig(sid, configId, value);
+    persist(sid, { [configId]: value });
+    return { configOptions: sessions.configOptions(sid) };
   },
-  "session/cancel": ({ sessionId }) => activeTurns.get(sessionId)?.abort.abort(),
+  "session/cancel": ({ sessionId }) => activeTurns.get(sessions.normalize(sessionId))?.abort.abort(),
   "session/prompt": async ({ sessionId, prompt }) => {
+    const sid = sessions.normalize(sessionId);
     const msg = makeUserMessage(parsePromptBlocks(prompt));
-    let active = activeTurns.get(sessionId);
+    let active = activeTurns.get(sid);
     if (active) active.queued.push(msg);
     else {
       active = { abort: new AbortController(), queued: [msg] };
-      activeTurns.set(sessionId, active);
-      active.done = runTurn(sessionId, active);
+      activeTurns.set(sid, active);
+      active.done = runTurn(sid, active);
     }
     return { stopReason: await active.done };
   },
