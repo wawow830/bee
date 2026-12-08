@@ -94,9 +94,7 @@ export const stripForeignSeals = (history: MessageEntry[], provider: string): Me
 export async function* parseSSE(body: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const chunk of body) {
-    const frames = (buffer + decoder.decode(chunk, { stream: true })).replaceAll("\r\n", "\n").split("\n\n");
-    buffer = frames.pop()!;
+  function* emit(frames: string[]) {
     for (const frame of frames) {
       const data = frame
         .split("\n")
@@ -106,6 +104,12 @@ export async function* parseSSE(body: ReadableStream<Uint8Array>) {
       if (data && data !== "[DONE]") yield JSON.parse(data);
     }
   }
+  for await (const chunk of body) {
+    const frames = (buffer + decoder.decode(chunk, { stream: true })).replaceAll("\r\n", "\n").split("\n\n");
+    buffer = frames.pop()!;
+    yield* emit(frames);
+  }
+  yield* emit((buffer + decoder.decode()).replaceAll("\r\n", "\n").split("\n\n"));
 }
 
 export async function streamReply(
