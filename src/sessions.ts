@@ -116,7 +116,7 @@ export function createSessionStore(home: string, models: Model[], tools: ToolSch
     if (held && !added.some(isMessageEntry)) return void held.push(...added);
 
     const path = pathFor(id);
-    const batch = held ? [{ ...held[0], title: titleOf(added) }, ...held.slice(1), ...added] : added;
+    const batch = held ? [{ ...held[0], title: titleOf(added) ?? titleOf(held) }, ...held.slice(1), ...added] : added;
     const payload = batch.map((line) => JSON.stringify(line) + "\n").join("");
     let fd: number;
     try {
