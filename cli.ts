@@ -153,10 +153,13 @@ const compactNumber = new Intl.NumberFormat("en", { notation: "compact" });
 const isBusy = () => inflightPrompts > 0;
 
 function syncSpinner() {
-  if (isBusy() && !spinnerTimer) spinnerTimer = setInterval(scheduleRender, SPINNER_MS);
-  else if (!isBusy() && spinnerTimer) {
+  if (isBusy() && !spinnerTimer) {
+    spinnerTimer = setInterval(() => scheduleRender(false), SPINNER_MS);
+    scheduleRender();
+  } else if (!isBusy() && spinnerTimer) {
     clearInterval(spinnerTimer);
     spinnerTimer = undefined;
+    scheduleRender();
   }
 }
 
@@ -263,7 +266,9 @@ function layoutTranscript() {
 }
 
 let renderQueued = false;
-function scheduleRender() {
+let layoutDirty = true;
+function scheduleRender(relayout = true) {
+  layoutDirty ||= relayout;
   if (renderQueued) return;
   renderQueued = true;
   setImmediate(() => {
@@ -287,7 +292,7 @@ function renderFrame() {
   const rowsBelowCursor = inputLines.length - beforeCursor.length + visibleHints.length + (hiddenCount ? 1 : 0);
   const spinner = SPINNER_FRAMES[Math.floor(Date.now() / SPINNER_MS) % SPINNER_FRAMES.length];
 
-  const rows = layoutTranscript();
+  const rows = layoutDirty ? ((layoutDirty = false), layoutTranscript()) : laidOutRows;
   const currentValueFor = (hint: string) => allCommands.find((cmd) => `/${cmd.id} ` === hint)!.current;
   const promptLines = [
     amber(isBusy() ? spinner + " " : USER_MARK) + inputLines[0],
