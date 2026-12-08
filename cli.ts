@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
@@ -23,8 +23,7 @@ import {
   type Styler,
   type VoiceStyle,
 } from "./src/markdown";
-import { loadModels } from "./src/providers";
-import { CONFIG_KEYS, modelRef, rpcError, type ConfigKey, type ConfigValues } from "./src/types";
+import { CONFIG_KEYS, rpcError, type ConfigKey, type ConfigValues } from "./src/types";
 
 // ── CLI Arguments ───────────────────────────────────────────────────────────
 
@@ -101,20 +100,7 @@ function parseArgs(argv: string[]) {
 }
 
 const { resumeLatest, listModels, sessionTarget, overrides, initialPrompt } = parseArgs(process.argv.slice(2));
-
-if (listModels) {
-  const home = process.env.BEE_HOME ?? join(homedir(), ".bee", "agent");
-  const models = await loadModels(home);
-  const width = Math.max(0, ...models.map((m) => modelRef(m).length));
-  for (const m of models) {
-    const ref = modelRef(m);
-    const levels = m.levels.join(" ");
-    process.stdout.write(levels ? `${ref.padEnd(width)}  ${levels}\n` : `${ref}\n`);
-  }
-  process.exit(0);
-}
-
-const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+const interactive = !listModels && Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 // ── Transcript & Viewport ───────────────────────────────────────────────────
 
@@ -798,6 +784,18 @@ if (interactive) {
     });
   }
   try {
+    if (listModels) {
+      await rpcCall("initialize", { protocolVersion: 1, clientCapabilities: {} });
+      const { models } = (await rpcCall("models/list", {})) as { models: { id: string; levels: string[] }[] };
+      agentProc.stdin!.end();
+      await agentExit;
+      const width = Math.max(0, ...models.map((m) => m.id.length));
+      for (const m of models) {
+        const levels = m.levels.join(" ");
+        out.write(levels ? `${m.id.padEnd(width)}  ${levels}\n` : `${m.id}\n`);
+      }
+      process.exit(0);
+    }
     const piped = process.stdin.isTTY ? "" : (await new Response(Bun.stdin.stream()).text()).trim();
     const prompt = [initialPrompt, piped].filter(Boolean).join("\n\n");
     if (!prompt && !resumeLatest && !sessionTarget) {

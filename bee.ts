@@ -16,6 +16,7 @@ import {
   isEmptyContent,
   makeToolResult,
   makeUserMessage,
+  modelRef,
   notice,
   parseJson,
   rpcError,
@@ -30,7 +31,7 @@ import {
 // stdout is reserved for ACP JSON-RPC framing.
 console.log = console.error;
 
-const HOME = process.env.BEE_HOME ?? join(homedir(), ".bee", "agent");
+const HOME = process.env.BEE_HOME || join(homedir(), ".bee");
 const models = await loadModels(HOME);
 const sessions = createSessionStore(HOME, models, [BASH_TOOL]);
 
@@ -147,6 +148,7 @@ function needsReply(sid: string) {
 async function executeToolCall(sid: string, call: ToolCall, signal: AbortSignal) {
   emitToolStart(sid, call);
   const { content, failed } = await runBash(sessions.header(sid).cwd, call, signal, {
+    BEE_HOME: HOME,
     BEE_SESSION: sessions.path(sid),
   }).catch((error: Error) => ({
     content: [{ type: "text" as const, text: notice(error.message) }],
@@ -242,6 +244,7 @@ const handlers: Record<string, (params: any) => unknown> = {
       },
     };
   },
+  "models/list": () => ({ models: models.map((m) => ({ id: modelRef(m), name: m.name, levels: m.levels })) }),
   "session/new": ({ cwd, sessionId }) => openSession(sessions.create(cwd, sessionId)),
   "session/resume": ({ sessionId }) => openSession(sessionId),
   "session/load": ({ sessionId }) => {

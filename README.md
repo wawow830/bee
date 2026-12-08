@@ -10,7 +10,7 @@ the model one tool, bash. A session is one append-only file.
 Point an ACP client at `bee.ts`. In T3 Code: **Settings → Providers → Add provider → Show more → Local ACP command**,
 with the path to `bee.ts` as the executable.
 
-Providers go in `~/.bee/agent/models.json`: `anthropic`, `openai-codex` and `openrouter`.
+Providers go in `~/.bee/models.json`: `anthropic`, `openai-codex` and `openrouter`.
 
 ```json
 { "providers": { "anthropic": { "apiKey": "..." }, "openrouter": { "apiKey": "...", "routing": { "sort": "throughput" } } } }
@@ -21,10 +21,10 @@ Providers go in `~/.bee/agent/models.json`: `anthropic`, `openai-codex` and `ope
 
 | Variable      | Meaning                                                       |
 | ------------- | ------------------------------------------------------------- |
-| `BEE_HOME`    | Where bee keeps its files. Without it, `~/.bee/agent`         |
+| `BEE_HOME`    | Where bee keeps its files. Without it, `~/.bee`. Set in `bash` |
 | `BEE_SESSION` | Set in `bash` to the path of the active session `.jsonl` file |
 
-A session begins with the settings in `~/.bee/agent/settings.json`. bee chooses none itself, so it sets each:
+A session begins with the settings in `~/.bee/settings.json`. bee chooses none itself, so it sets each:
 
 ```json
 { "model": "anthropic/claude-opus-5-5", "thinking": "high", "cache": "long" }
